@@ -16,6 +16,17 @@ from pathlib import Path
 
 def _resolve_marker_shell(requested: str | None) -> str:
     """Choose a shell compatible with marker-based status protocol ($?)."""
+    import sys
+    if sys.platform == "win32":
+        import shutil
+        if requested and Path(requested).exists():
+            return requested
+        for candidate in ["pwsh", "powershell", "cmd"]:
+            found = shutil.which(candidate)
+            if found:
+                return found
+        return os.environ.get("COMSPEC", "cmd.exe")
+
     if requested:
         base = Path(requested).name
         if base in {"zsh", "bash", "sh"} and Path(requested).exists():
@@ -56,21 +67,28 @@ class PersistentShell:
         self._closed = False
         self._write_lock = threading.Lock()
 
+        import sys
         env = os.environ.copy()
-        # Prevent interactive prompts and decoration from contaminating output.
-        env["PS1"] = ""
-        env["PS2"] = ""
-        env["PROMPT_COMMAND"] = ""
-        # Disable zsh auto-title and right-prompt
-        env["DISABLE_AUTO_TITLE"] = "true"
-        env["RPROMPT"] = ""
+        shell_base = Path(self.shell).name.lower().replace(".exe", "")
+
+        if sys.platform != "win32":
+            # Prevent interactive prompts and decoration from contaminating output.
+            env["PS1"] = ""
+            env["PS2"] = ""
+            env["PROMPT_COMMAND"] = ""
+            # Disable zsh auto-title and right-prompt
+            env["DISABLE_AUTO_TITLE"] = "true"
+            env["RPROMPT"] = ""
 
         # Use correct no-rc flags depending on the shell.
-        shell_base = Path(self.shell).name
         if shell_base == "zsh":
             rc_flags = ["--no-rcs", "--no-globalrcs"]
         elif shell_base == "bash":
             rc_flags = ["--norc", "--noprofile"]
+        elif shell_base in {"pwsh", "powershell"}:
+            rc_flags = ["-NoProfile", "-NonInteractive"]
+        elif shell_base == "cmd":
+            rc_flags = ["/Q"]
         else:
             rc_flags = []
 
